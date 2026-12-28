@@ -1,0 +1,33 @@
+# Original copyrighted 1998 LEGO Chess game assets (supply your own copy)
+LEGO Chess/
+data/
+*.res
+*.msh
+*.fmp
+*.loc
+*.ani
+*.avi
+*.mid
+*.MID
+*.wav
+*.cdf
+
+# Build outputs and portable user data
+build/
+dist/
+userdata/
+saves/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.ini
+*.lcsave
+
+# Temporary screenshots & logs
+shot_*.bmp
+shot_*.png
+*.log
+.DS_Store
+Thumbs.db
