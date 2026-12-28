@@ -90,7 +90,8 @@ public:
         const std::string& folder, // e.g. "pirates/pawnvpawn"
         const std::string& gameRoot,
         ID3D11Device* dev,
-        const std::function<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>(const std::vector<uint8_t>&, const LocData&, uint32_t)>& bmpToSrv)
+        const std::function<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>(const std::vector<uint8_t>&, const LocData&, uint32_t)>& bmpToSrv,
+        bool blueWins = true)
     {
         stop();
         name = folder;
@@ -128,7 +129,12 @@ public:
                 char fn[128];
                 std::snprintf(fn, sizeof(fn), "%s%04u.bmp", loc.prefix.c_str(), tcaIdx);
                 std::vector<uint8_t> bmp;
-                if (res.readFile(folder + "/" + fn, bmp)) {
+                // In LEGO Chess .res archives, <folder>/cut*.bmp has Red winning,
+                // while <folder>/rev/cut*.bmp has the reversed team textures (Blue winning)!
+                bool got = false;
+                if (blueWins) got = res.readFile(folder + "/rev/" + fn, bmp);
+                if (!got)     got = res.readFile(folder + "/" + fn, bmp);
+                if (got) {
                     if (auto srv = bmpToSrv(bmp, loc, tcaIdx)) textures[texId] = srv;
                 }
             }

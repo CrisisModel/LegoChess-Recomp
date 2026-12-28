@@ -1668,7 +1668,7 @@ static void syncActiveProfileToApp();
 static bool hitTestUiRects(int mx, int my, int& outAction, int& outParam);
 static void handleUiAction(int action, int param);
 
-static bool startCaptureCutscene(int themeId, const std::string& matchup) {
+static bool startCaptureCutscene(int themeId, const std::string& matchup, bool blueWins = true) {
     lc::ResArchive* res = nullptr;
     std::string prefix;
     if (themeId == THEME_PIRATES)      { res = &gApp.piratesRes; prefix = "pirates"; }
@@ -1676,7 +1676,7 @@ static bool startCaptureCutscene(int themeId, const std::string& matchup) {
     else return false;
 
     std::string folder = prefix + "/" + matchup;
-    bool ok = gApp.cutscene.load(*res, folder, gApp.gameRoot, gApp.device.Get(), loadBmpSrvWithLoc);
+    bool ok = gApp.cutscene.load(*res, folder, gApp.gameRoot, gApp.device.Get(), loadBmpSrvWithLoc, blueWins);
     if (ok) {
         gApp.midi.setPaused(true);
         gApp.followCamBlend = 0.0f;
@@ -2164,7 +2164,8 @@ static void onMoveAnimArrived() {
 
     bool startedCut = false;
     if (wasCap && gApp.anim.triggerCutsceneOnArrive && !gApp.anim.cutsceneMatchup.empty()) {
-        startedCut = startCaptureCutscene(gApp.anim.cutsceneTheme, gApp.anim.cutsceneMatchup);
+        bool blueWins = (gApp.anim.piece.color == chess::WHITE);
+        startedCut = startCaptureCutscene(gApp.anim.cutsceneTheme, gApp.anim.cutsceneMatchup, blueWins);
     }
 
     triggerAdvisorReaction(gApp.anim.piece.color, wasCap, st);
@@ -3664,26 +3665,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int showCmd) {
     updateTitle();
 
     if (dumpShots) {
+        // Side-by-side check: Pirates pawnvpawn with Blue winning (rev/) vs Red winning (default)!
         gApp.screen = SCREEN_GAME;
-        gApp.advisorVisible = true;
-        gApp.followCamEnabled = false;
-        gApp.engine.reset();
-        gApp.flagHeightNorm[0] = 0.0f;
-        gApp.flagHeightNorm[1] = 1.0f;
-        gApp.timeSec = 0.35f;
-
-        const char* names[3] = {"shot_flags_staunton", "shot_flags_pirates", "shot_flags_western"};
-        for (int t = 0; t < THEME_COUNT; ++t) {
-            gApp.activeTheme = t;
-            gApp.themes[t].activeScene = 0;
-            refreshAdvisorVideo();
-            gApp.advisorBlue.update(0.1f, gApp.ctx.Get());
-            gApp.advisorRed.update(0.1f, gApp.ctx.Get());
+        gApp.activeTheme = THEME_PIRATES;
+        gApp.advisorVisible = false;
+        if (startCaptureCutscene(THEME_PIRATES, "pawnvpawn", true)) {
+            gApp.cutscene.frameFloat = 80.0f;
             renderFrame();
-            saveBackbufferBmp(gApp.exeDir + "\\" + names[t] + ".bmp");
+            saveBackbufferBmp(gApp.exeDir + "\\shot_cut_blue_wins.bmp");
+            stopCaptureCutscene();
         }
-        gApp.advisorBlue.close();
-        gApp.advisorRed.close();
+        if (startCaptureCutscene(THEME_PIRATES, "pawnvpawn", false)) {
+            gApp.cutscene.frameFloat = 80.0f;
+            renderFrame();
+            saveBackbufferBmp(gApp.exeDir + "\\shot_cut_red_wins.bmp");
+            stopCaptureCutscene();
+        }
         return 0;
     }
 
@@ -3766,7 +3763,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int showCmd) {
         if (gApp.midi.isPaused()) return 28;
         gApp.engine.reset();
         gApp.activeTheme = THEME_WESTERN;
-        if (!startCaptureCutscene(THEME_WESTERN, "knightvrook")) return 17;
+        if (!startCaptureCutscene(THEME_WESTERN, "knightvrook", false)) return 17;
         gApp.cutscene.frameFloat = 60.0f;
         renderFrame();
         stopCaptureCutscene();
