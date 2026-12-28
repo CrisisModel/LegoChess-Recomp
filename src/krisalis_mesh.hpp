@@ -102,8 +102,8 @@ inline bool loadLoc(const std::vector<uint8_t>& data, LocData& out) {
 }
 
 // Krisalis stores each sprite sub-texture's chroma-key color as a flat uniform backdrop
-// starting at the sub-texture's top-left corner pixel (e.g., black for white ships,
-// mauve for black pirate ships, cyan for palm trees, white for black iron gates).
+// starting at the sub-texture's corners (e.g., black for ship/wagon wheels, mauve for dark pirate ships,
+// cyan for palm trees, white/cream for feathers and shields).
 inline void applyLocChromaKey(TextureRGBA& tex, const LocData& loc, uint32_t tcaIdx) {
     if (tex.width == 0 || tex.height == 0 || tex.pixels.size() < tex.width * tex.height * 4) return;
 
@@ -112,32 +112,93 @@ inline void applyLocChromaKey(TextureRGBA& tex, const LocData& loc, uint32_t tca
         uint32_t xEnd = std::min(tex.width, rx + rw);
         uint32_t yEnd = std::min(tex.height, ry + rh);
         uint32_t w = xEnd - rx;
-        size_t tl = (static_cast<size_t>(ry) * tex.width + rx) * 4;
+        uint32_t h = yEnd - ry;
+        if (w < 8 || h < 8) return;
+
+        auto pxIdx = [&](uint32_t x, uint32_t y) -> size_t {
+            return (static_cast<size_t>(y) * tex.width + x) * 4;
+        };
+        size_t tl = pxIdx(rx, ry);
         int kr = tex.pixels[tl + 0], kg = tex.pixels[tl + 1], kb = tex.pixels[tl + 2];
 
-        // Verify this sub-rect actually has a flat uniform chroma-key backdrop:
-        // count exact matches along top row (rx..xEnd-1, ry)
+        auto matchKey = [&](uint32_t x, uint32_t y, int tol) -> bool {
+            size_t i = pxIdx(x, y);
+            return std::abs(static_cast<int>(tex.pixels[i + 0]) - kr) <= tol &&
+                   std::abs(static_cast<int>(tex.pixels[i + 1]) - kg) <= tol &&
+                   std::abs(static_cast<int>(tex.pixels[i + 2]) - kb) <= tol;
+        };
+
+        // Check exact top-row match AND 4-corner fuzzy agreement (catches dithered/16-bit sprites
+        // like Qshield.bmp, Q-shield-back.bmp, and PIRATE-QueenHatFeathers.bmp where the top row
+        // is mostly covered by artwork or slightly quantized).
         uint32_t exactTop = 0;
         for (uint32_t x = rx; x < xEnd; ++x) {
-            size_t i = (static_cast<size_t>(ry) * tex.width + x) * 4;
+            size_t i = pxIdx(x, ry);
             if (tex.pixels[i + 0] == kr && tex.pixels[i + 1] == kg && tex.pixels[i + 2] == kb) {
                 ++exactTop;
             }
         }
+        bool allCornersMatch =
+            matchKey(xEnd - 1, ry, 10) &&
+            matchKey(rx, yEnd - 1, 10) &&
+            matchKey(xEnd - 1, yEnd - 1, 10);
         bool isBlack = (kr <= 4 && kg <= 4 && kb <= 4);
-        // Require a strong flat-color top bar (>= 35% exact pixel matches) so painterly terrain is never punched
-        if (exactTop * 100 < w * 35 && !isBlack) return;
-        if (isBlack && exactTop < 4) return;
 
+        if (exactTop * 100 < w * 35 && !isBlack && !allCornersMatch) return;
+        if (isBlack && exactTop < 4 && !allCornersMatch) return;
+
+        // Guard against wiping solid flat-color material swatches completely invisible:
+        // require at least 8% non-key foreground pixels inside the sub-rect.
+        uint32_t totalPx = w * h;
+        uint32_t fgCount = 0;
         for (uint32_t y = ry; y < yEnd; ++y) {
             for (uint32_t x = rx; x < xEnd; ++x) {
-                size_t i = (static_cast<size_t>(y) * tex.width + x) * 4;
-                int dr = std::abs(static_cast<int>(tex.pixels[i + 0]) - kr);
-                int dg = std::abs(static_cast<int>(tex.pixels[i + 1]) - kg);
-                int db = std::abs(static_cast<int>(tex.pixels[i + 2]) - kb);
-                if (dr <= 8 && dg <= 8 && db <= 8) {
-                    tex.pixels[i + 3] = 0;
+                if (!matchKey(x, y, 10)) ++fgCount;
+            }
+        }
+        if (fgCount * 100 < totalPx * 8) return;
+
+        // Use global match for classic dark/magenta/cyan sentinel keys so interior gaps
+        // (ship wheel spokes, wagon wheel spokes, bowstrings, palm fronds) become transparent.
+        // Use border-seeded 4-connected BFS flood-fill for bright/cream/white backgrounds
+        // (e.g., Qshield, Q-shield-back, PIRATE-QueenHatFeathers) so bright highlights inside
+        // the foreground artwork are protected.
+        bool isDarkKey    = (kr <= 60 && kg <= 60 && kb <= 60);
+        bool isMauveKey   = (kr >= 120 && kb >= 120 && kg <= kr - 18 && kg <= kb - 18);
+        bool isCyanKey    = (kg >= 180 && kb >= 180 && kr <= 60);
+        bool isMagentaKey = (kr >= 180 && kb >= 180 && kg <= 60);
+        bool useGlobal    = isDarkKey || isMauveKey || isCyanKey || isMagentaKey;
+
+        if (useGlobal) {
+            for (uint32_t y = ry; y < yEnd; ++y) {
+                for (uint32_t x = rx; x < xEnd; ++x) {
+                    if (matchKey(x, y, 10)) {
+                        tex.pixels[pxIdx(x, y) + 3] = 0;
+                    }
                 }
+            }
+        } else {
+            std::vector<uint8_t> vis(static_cast<size_t>(w) * h, 0);
+            std::vector<uint32_t> stack;
+            stack.reserve(w * 2 + h * 2);
+            auto trySeed = [&](uint32_t lx, uint32_t ly) {
+                size_t vi = static_cast<size_t>(ly) * w + lx;
+                if (vis[vi]) return;
+                if (matchKey(rx + lx, ry + ly, 12)) {
+                    vis[vi] = 1;
+                    stack.push_back(static_cast<uint32_t>(vi));
+                }
+            };
+            for (uint32_t lx = 0; lx < w; ++lx) { trySeed(lx, 0); trySeed(lx, h - 1); }
+            for (uint32_t ly = 0; ly < h; ++ly) { trySeed(0, ly); trySeed(w - 1, ly); }
+            while (!stack.empty()) {
+                uint32_t vi = stack.back(); stack.pop_back();
+                uint32_t lx = vi % w, ly = vi / w;
+                tex.pixels[pxIdx(rx + lx, ry + ly) + 3] = 0;
+                if (lx > 0)     trySeed(lx - 1, ly);
+                if (lx + 1 < w) trySeed(lx + 1, ly);
+                if (ly > 0)     trySeed(lx, ly - 1);
+                if (ly + 1 < h) trySeed(lx, ly + 1);
             }
         }
     };
@@ -151,6 +212,54 @@ inline void applyLocChromaKey(TextureRGBA& tex, const LocData& loc, uint32_t tca
     }
     if (!anyRect) {
         keyRect(0, 0, tex.width, tex.height);
+    }
+
+    // Mirror alpha silhouette onto flat solid-color back-face rects paired with a keyed 32x64 shield
+    // (fixes Western Q-shield-back.bmp showing as a solid beige plank behind Qshield.bmp).
+    for (size_t i = 0; i < loc.rects.size(); ++i) {
+        const auto& dst = loc.rects[i];
+        if (dst.tca != tcaIdx || dst.w != 32 || dst.h != 64) continue;
+        if (dst.x + dst.w > tex.width || dst.y + dst.h > tex.height) continue;
+        // Check if dst is completely opaque & nearly uniform flat color
+        size_t tl = (static_cast<size_t>(dst.y) * tex.width + dst.x) * 4;
+        int kr = tex.pixels[tl + 0], kg = tex.pixels[tl + 1], kb = tex.pixels[tl + 2];
+        bool flatOpaque = true;
+        for (uint32_t y = dst.y; y < dst.y + dst.h && flatOpaque; ++y) {
+            for (uint32_t x = dst.x; x < dst.x + dst.w; ++x) {
+                size_t p = (static_cast<size_t>(y) * tex.width + x) * 4;
+                if (tex.pixels[p + 3] < 250 ||
+                    std::abs(static_cast<int>(tex.pixels[p + 0]) - kr) > 14 ||
+                    std::abs(static_cast<int>(tex.pixels[p + 1]) - kg) > 14 ||
+                    std::abs(static_cast<int>(tex.pixels[p + 2]) - kb) > 14) {
+                    flatOpaque = false;
+                    break;
+                }
+            }
+        }
+        if (!flatOpaque) continue;
+        // Look for an adjacent 32x64 rect on the same row that has alpha cutouts
+        for (size_t j = 0; j < loc.rects.size(); ++j) {
+            if (i == j) continue;
+            const auto& src = loc.rects[j];
+            if (src.tca != tcaIdx || src.w != 32 || src.h != 64 || src.y != dst.y) continue;
+            if (src.x + 32 != dst.x && dst.x + 32 != src.x) continue;
+            if (src.x + src.w > tex.width || src.y + src.h > tex.height) continue;
+            uint32_t transparentCount = 0;
+            for (uint32_t y = src.y; y < src.y + src.h; ++y) {
+                for (uint32_t x = src.x; x < src.x + src.w; ++x) {
+                    if (tex.pixels[(static_cast<size_t>(y) * tex.width + x) * 4 + 3] < 128) ++transparentCount;
+                }
+            }
+            if (transparentCount > 100 && transparentCount < 1900) {
+                for (uint32_t ly = 0; ly < dst.h; ++ly) {
+                    for (uint32_t lx = 0; lx < dst.w; ++lx) {
+                        uint8_t a = tex.pixels[(static_cast<size_t>(src.y + ly) * tex.width + (src.x + (dst.w - 1 - lx))) * 4 + 3];
+                        tex.pixels[(static_cast<size_t>(dst.y + ly) * tex.width + (dst.x + lx)) * 4 + 3] = a;
+                    }
+                }
+                break;
+            }
+        }
     }
 }
 

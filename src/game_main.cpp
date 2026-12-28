@@ -3665,20 +3665,37 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int showCmd) {
     updateTitle();
 
     if (dumpShots) {
-        // Side-by-side check: Pirates pawnvpawn with Blue winning (rev/) vs Red winning (default)!
         gApp.screen = SCREEN_GAME;
-        gApp.activeTheme = THEME_PIRATES;
         gApp.advisorVisible = false;
-        if (startCaptureCutscene(THEME_PIRATES, "pawnvpawn", true)) {
-            gApp.cutscene.frameFloat = 80.0f;
+        gApp.followCamEnabled = false;
+        gApp.engine.reset();
+
+        // 1. Close-up of Western Blue Bishop & Queen shields (front view)
+        gApp.activeTheme = THEME_WESTERN;
+        gApp.themes[THEME_WESTERN].activeScene = 0;
+        gApp.yaw = 3.14159265f; gApp.pitch = 0.25f; gApp.distance = 250.0f;
+        renderFrame();
+        saveBackbufferBmp(gApp.exeDir + "\\shot_wes_shields.bmp");
+
+        // 2. Close-up of Pirates Blue Queen hat feathers & King ship wheel
+        gApp.activeTheme = THEME_PIRATES;
+        gApp.themes[THEME_PIRATES].activeScene = 0;
+        gApp.yaw = 3.14159265f; gApp.pitch = 0.25f; gApp.distance = 250.0f;
+        renderFrame();
+        saveBackbufferBmp(gApp.exeDir + "\\shot_pir_decals.bmp");
+
+        // 3. Verify western/queenvrook (inverted rev/) with Blue winning vs Red winning!
+        gApp.activeTheme = THEME_WESTERN;
+        if (startCaptureCutscene(THEME_WESTERN, "queenvrook", true)) {
+            gApp.cutscene.frameFloat = 150.0f;
             renderFrame();
-            saveBackbufferBmp(gApp.exeDir + "\\shot_cut_blue_wins.bmp");
+            saveBackbufferBmp(gApp.exeDir + "\\shot_w_qvr_blue.bmp");
             stopCaptureCutscene();
         }
-        if (startCaptureCutscene(THEME_PIRATES, "pawnvpawn", false)) {
-            gApp.cutscene.frameFloat = 80.0f;
+        if (startCaptureCutscene(THEME_WESTERN, "queenvrook", false)) {
+            gApp.cutscene.frameFloat = 150.0f;
             renderFrame();
-            saveBackbufferBmp(gApp.exeDir + "\\shot_cut_red_wins.bmp");
+            saveBackbufferBmp(gApp.exeDir + "\\shot_w_qvr_red.bmp");
             stopCaptureCutscene();
         }
         return 0;

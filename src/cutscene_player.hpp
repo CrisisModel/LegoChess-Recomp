@@ -122,6 +122,12 @@ public:
         if (res.readFile(folder + "/cut.loc", locData)) {
             loadLoc(locData, loc);
         }
+        // Auto-handle western/queenvrook where default/rev team polarity is inverted relative to the other 59 cutscenes
+        std::string lowerFolder = folder;
+        std::transform(lowerFolder.begin(), lowerFolder.end(), lowerFolder.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        bool useRev = (lowerFolder == "western/queenvrook") ? !blueWins : blueWins;
+
         auto ensureTex = [&](uint32_t texId) {
             if (texId == 0xFFFFFFFFu || textures.count(texId)) return;
             if (!loc.prefix.empty() && texId >= loc.baseTexId) {
@@ -129,11 +135,11 @@ public:
                 char fn[128];
                 std::snprintf(fn, sizeof(fn), "%s%04u.bmp", loc.prefix.c_str(), tcaIdx);
                 std::vector<uint8_t> bmp;
-                // In LEGO Chess .res archives, <folder>/cut*.bmp has Red winning,
-                // while <folder>/rev/cut*.bmp has the reversed team textures (Blue winning)!
+                // In LEGO Chess .res archives, <folder>/cut*.bmp normally has Red winning,
+                // while <folder>/rev/cut*.bmp has the reversed team textures (Blue winning).
                 bool got = false;
-                if (blueWins) got = res.readFile(folder + "/rev/" + fn, bmp);
-                if (!got)     got = res.readFile(folder + "/" + fn, bmp);
+                if (useRev) got = res.readFile(folder + "/rev/" + fn, bmp);
+                if (!got)   got = res.readFile(folder + "/" + fn, bmp);
                 if (got) {
                     if (auto srv = bmpToSrv(bmp, loc, tcaIdx)) textures[texId] = srv;
                 }
