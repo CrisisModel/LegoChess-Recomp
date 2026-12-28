@@ -27,7 +27,7 @@ if ($windres -and (Test-Path $rcPath)) {
 $exe = Join-Path $outDir "LegoChess64.exe"
 Write-Host "Compiling native 64-bit LegoChess64.exe..."
 
-& g++ -std=c++20 -O2 -Wall -Wextra -mwindows -municode `
+& g++ -std=c++20 -O2 -Wall -Wextra -mwindows -municode -static `
     (Join-Path $projRoot "src\game_main.cpp") `
     @linkArgs `
     -o $exe `
