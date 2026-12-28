@@ -12,11 +12,24 @@ if (-not $gpp) {
     throw "g++ (LLVM-MinGW UCRT x86_64) was not found on PATH. Install it with: winget install MartinStorsjo.LLVM-MinGW.UCRT"
 }
 
+$resObj = Join-Path $outDir "app.res"
+$rcPath = Join-Path $projRoot "src\app.rc"
+$windres = Get-Command windres -ErrorAction SilentlyContinue
+$linkArgs = @()
+if ($windres -and (Test-Path $rcPath)) {
+    & windres $rcPath -O coff -o $resObj
+    if ($LASTEXITCODE -ne 0) {
+        throw "Resource compilation failed with exit code $LASTEXITCODE"
+    }
+    $linkArgs += $resObj
+}
+
 $exe = Join-Path $outDir "LegoChess64.exe"
 Write-Host "Compiling native 64-bit LegoChess64.exe..."
 
 & g++ -std=c++20 -O2 -Wall -Wextra -mwindows -municode `
     (Join-Path $projRoot "src\game_main.cpp") `
+    @linkArgs `
     -o $exe `
     -ld3d11 -ldxgi -ld3dcompiler -lgdi32 -luser32 -lshell32 -lwinmm -lvfw32
 

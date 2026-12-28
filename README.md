@@ -150,5 +150,7 @@ Launch the game:
     ├── avi_player.hpp        # 64-bit vfw32 Advisor AVI decoder with border flood-fill keying & reactions
     ├── midi_player.hpp       # Multi-threaded native Windows MIDI sequencer with pause/resume
     ├── tutorial_puzzles.hpp  # .cdf board decoder, 12 progressive puzzles, and in-memory WAV voiceovers
-    └── gdi_text.hpp          # High-DPI GDI-to-D3D11 dynamic text & modal canvas renderer
+    ├── gdi_text.hpp          # High-DPI GDI-to-D3D11 dynamic text & modal canvas renderer
+    ├── app.rc                # Windows executable icon & version metadata resource
+    └── app_icon.ico          # Multi-resolution (16px–256px) application icon
 ```
