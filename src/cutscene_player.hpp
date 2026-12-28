@@ -65,20 +65,28 @@ public:
     int lastTriggeredFrame = -1;
     float fps = 30.0f;
 
+    struct SfxEvent {
+        uint8_t sid = 0;
+        uint8_t action = 0; // 0x01=stop, 0x02=play once, 0x03=loop
+        uint8_t volume = 255;
+    };
+
     std::unordered_map<uint32_t, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textures;
     std::vector<CutStaticObj> staticObjs;
     std::vector<CutAnimObj> animObjs;
     std::vector<CutCamFrame> camFrames;
-    std::vector<uint8_t> frameSfxId; // per frame sound ID (0 = none)
+    std::vector<SfxEvent> frameSfx;
     std::unordered_map<uint8_t, std::wstring> sfxPaths;
+    std::vector<uint8_t> openSfxAliases;
 
     void stop() {
+        stopAllSfx();
         active = false;
         staticObjs.clear();
         animObjs.clear();
         textures.clear();
         camFrames.clear();
-        frameSfxId.clear();
+        frameSfx.clear();
         sfxPaths.clear();
         numFrames = 0;
         frameFloat = 0.0f;
@@ -197,13 +205,25 @@ public:
         if (!active) return false;
         int curFrame = static_cast<int>(frameFloat);
         if (soundEnabled && curFrame > lastTriggeredFrame) {
-            int maxF = std::min(curFrame, static_cast<int>(frameSfxId.size()) - 1);
+            int maxF = std::min(curFrame, static_cast<int>(frameSfx.size()) - 1);
             for (int f = lastTriggeredFrame + 1; f <= maxF; ++f) {
-                uint8_t sid = frameSfxId[f];
-                if (sid != 0) {
-                    auto it = sfxPaths.find(sid);
-                    if (it != sfxPaths.end()) {
-                        PlaySoundW(it->second.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                const SfxEvent& ev = frameSfx[f];
+                if (ev.sid == 0 || ev.action == 0) continue;
+                wchar_t cmd[512];
+                if (ev.action == 0x01) {
+                    // Explicit STOP cue from cut.sfx
+                    std::swprintf(cmd, 512, L"stop cut_sfx_%u", static_cast<unsigned>(ev.sid));
+                    mciSendStringW(cmd, nullptr, 0, nullptr);
+                } else if (ev.action == 0x02 || ev.action == 0x03) {
+                    if (sfxPaths.count(ev.sid)) {
+                        std::swprintf(cmd, 512, L"stop cut_sfx_%u", static_cast<unsigned>(ev.sid));
+                        mciSendStringW(cmd, nullptr, 0, nullptr);
+                        if (ev.action == 0x03) {
+                            std::swprintf(cmd, 512, L"play cut_sfx_%u from 0 repeat", static_cast<unsigned>(ev.sid));
+                        } else {
+                            std::swprintf(cmd, 512, L"play cut_sfx_%u from 0", static_cast<unsigned>(ev.sid));
+                        }
+                        mciSendStringW(cmd, nullptr, 0, nullptr);
                     }
                 }
             }
@@ -277,7 +297,19 @@ public:
     }
 
 private:
+    void stopAllSfx() {
+        wchar_t cmd[128];
+        for (uint8_t sid : openSfxAliases) {
+            std::swprintf(cmd, 128, L"stop cut_sfx_%u", static_cast<unsigned>(sid));
+            mciSendStringW(cmd, nullptr, 0, nullptr);
+            std::swprintf(cmd, 128, L"close cut_sfx_%u", static_cast<unsigned>(sid));
+            mciSendStringW(cmd, nullptr, 0, nullptr);
+        }
+        openSfxAliases.clear();
+    }
+
     void loadSfx(const ResArchive& res, const std::string& folder, const std::string& gameRoot) {
+        stopAllSfx();
         std::vector<uint8_t> palData, sfxData;
         if (!res.readFile(folder + "/SFX.Pal", palData) || !res.readFile(folder + "/cut.sfx", sfxData)) return;
 
@@ -318,11 +350,29 @@ private:
         }
 
         size_t nSfx = sfxData.size() / 4;
-        frameSfxId.resize(nSfx, 0);
+        frameSfx.resize(nSfx);
+        std::unordered_map<uint8_t, bool> needed;
         for (size_t i = 0; i < nSfx; ++i) {
             uint32_t v = 0;
             std::memcpy(&v, sfxData.data() + i * 4, 4);
-            frameSfxId[i] = static_cast<uint8_t>(v & 0xFFu);
+            uint8_t sid = static_cast<uint8_t>(v & 0xFFu);
+            uint8_t act = static_cast<uint8_t>((v >> 8) & 0xFFu);
+            uint8_t vol = static_cast<uint8_t>((v >> 16) & 0xFFu);
+            frameSfx[i] = {sid, act, vol};
+            if (sid != 0 && (act == 0x02 || act == 0x03) && sfxPaths.count(sid)) {
+                needed[sid] = true;
+            }
+        }
+
+        // Pre-open each referenced WAV alias via MCI (supports MS-ADPCM + multi-voice mixing + instant stop)
+        wchar_t cmd[768];
+        for (const auto& [sid, _] : needed) {
+            const auto& path = sfxPaths[sid];
+            std::swprintf(cmd, 768, L"open \"%s\" type waveaudio alias cut_sfx_%u",
+                          path.c_str(), static_cast<unsigned>(sid));
+            if (mciSendStringW(cmd, nullptr, 0, nullptr) == 0) {
+                openSfxAliases.push_back(sid);
+            }
         }
     }
 
@@ -427,7 +477,9 @@ private:
                     tid = fmpUvs[faceUvIdx[fi]].texId;
                     fl  = fmpUvs[faceUvIdx[fi]].flags;
                 }
-                uint64_t key = (static_cast<uint64_t>(tid) << 1) | ((fl & 0x8000u) ? 1ull : 0ull);
+                uint64_t ak = (fl & 0x8000u) ? 1ull : 0ull;
+                uint64_t cb = ((fl & 0x8000u) && !(fl & 0x0200u)) ? 1ull : 0ull;
+                uint64_t key = (static_cast<uint64_t>(tid) << 2) | (ak << 1) | cb;
                 grouped[key].push_back(fi);
             }
 
@@ -436,8 +488,9 @@ private:
             CutSubmeshGpu& gpu = out.submeshes[si];
             for (auto& [key, flist] : grouped) {
                 SubmeshBatch b;
-                b.texId = static_cast<uint32_t>(key >> 1);
-                b.alphaKey = (key & 1ull) != 0;
+                b.texId = static_cast<uint32_t>(key >> 2);
+                b.alphaKey = ((key >> 1) & 1ull) != 0;
+                b.cullBack = (key & 1ull) != 0;
                 b.startIndex = static_cast<uint32_t>(indices.size());
                 ensureTex(b.texId);
 

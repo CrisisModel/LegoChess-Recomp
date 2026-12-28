@@ -27,6 +27,7 @@ struct SubmeshBatch {
     uint32_t startIndex = 0;
     uint32_t indexCount = 0;
     bool alphaKey = false;
+    bool cullBack = false;
 };
 
 struct MeshData {
@@ -149,6 +150,8 @@ inline void applyLocChromaKey(TextureRGBA& tex, const LocData& loc, uint32_t tca
 
         // Guard against wiping solid flat-color material swatches completely invisible:
         // require at least 8% non-key foreground pixels inside the sub-rect.
+        // Exception: pure black (0,0,0) flat rects are Krisalis shadow masks (e.g. TreeShadow.bmp,
+        // table-shadow.bmp) which should become transparent rather than solid black squares.
         uint32_t totalPx = w * h;
         uint32_t fgCount = 0;
         for (uint32_t y = ry; y < yEnd; ++y) {
@@ -156,7 +159,16 @@ inline void applyLocChromaKey(TextureRGBA& tex, const LocData& loc, uint32_t tca
                 if (!matchKey(x, y, 10)) ++fgCount;
             }
         }
-        if (fgCount * 100 < totalPx * 8) return;
+        if (fgCount * 100 < totalPx * 8) {
+            if (isBlack) {
+                for (uint32_t y = ry; y < yEnd; ++y) {
+                    for (uint32_t x = rx; x < xEnd; ++x) {
+                        tex.pixels[pxIdx(x, y) + 3] = 0;
+                    }
+                }
+            }
+            return;
+        }
 
         // Use global match for classic dark/magenta/cyan sentinel keys so interior gaps
         // (ship wheel spokes, wagon wheel spokes, bowstrings, palm fronds) become transparent.
@@ -593,7 +605,7 @@ inline bool loadKrisalisMesh(
         }
     }
 
-    // Group faces by (texId, alphaKey) for clean D3D11 draw batches
+    // Group faces by (texId, alphaKey, singleSidedCutout) for clean D3D11 draw batches
     std::unordered_map<uint64_t, std::vector<uint32_t>> groupedFaces;
     for (uint32_t fi = 0; fi < nf; ++fi) {
         uint32_t texId = 0xFFFFFFFFu;
@@ -602,7 +614,9 @@ inline bool loadKrisalisMesh(
             texId = fmpUvs[faceUvIdx[fi]].texId;
             flags = fmpUvs[faceUvIdx[fi]].flags;
         }
-        uint64_t key = (static_cast<uint64_t>(texId) << 1) | ((flags & 0x8000u) ? 1ull : 0ull);
+        uint64_t ak = (flags & 0x8000u) ? 1ull : 0ull;
+        uint64_t cb = ((flags & 0x8000u) && !(flags & 0x0200u)) ? 1ull : 0ull;
+        uint64_t key = (static_cast<uint64_t>(texId) << 2) | (ak << 1) | cb;
         groupedFaces[key].push_back(fi);
     }
 
@@ -617,8 +631,9 @@ inline bool loadKrisalisMesh(
 
     for (auto& [key, faces] : groupedFaces) {
         SubmeshBatch batch;
-        batch.texId = static_cast<uint32_t>(key >> 1);
-        batch.alphaKey = (key & 1ull) != 0;
+        batch.texId = static_cast<uint32_t>(key >> 2);
+        batch.alphaKey = ((key >> 1) & 1ull) != 0;
+        batch.cullBack = (key & 1ull) != 0;
         batch.startIndex = static_cast<uint32_t>(out.indices.size());
 
         for (uint32_t fi : faces) {

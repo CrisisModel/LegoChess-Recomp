@@ -280,7 +280,9 @@ struct SkeletalMesh {
                     tid = fmpUvs[faceUvIdx[fi]].texId;
                     fl  = fmpUvs[faceUvIdx[fi]].flags;
                 }
-                uint64_t key = (static_cast<uint64_t>(tid) << 1) | ((fl & 0x8000u) ? 1ull : 0ull);
+                uint64_t ak = (fl & 0x8000u) ? 1ull : 0ull;
+                uint64_t cb = ((fl & 0x8000u) && !(fl & 0x0200u)) ? 1ull : 0ull;
+                uint64_t key = (static_cast<uint64_t>(tid) << 2) | (ak << 1) | cb;
                 grouped[key].push_back(fi);
             }
 
@@ -289,8 +291,9 @@ struct SkeletalMesh {
             SkelSubmeshGpu& gpu = submeshes[si];
             for (auto& [key, flist] : grouped) {
                 SubmeshBatch b;
-                b.texId = static_cast<uint32_t>(key >> 1);
-                b.alphaKey = (key & 1ull) != 0;
+                b.texId = static_cast<uint32_t>(key >> 2);
+                b.alphaKey = ((key >> 1) & 1ull) != 0;
+                b.cullBack = (key & 1ull) != 0;
                 b.startIndex = static_cast<uint32_t>(indices.size());
                 ensureTex(b.texId);
 

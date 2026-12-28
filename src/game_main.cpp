@@ -1743,6 +1743,7 @@ static void drawPiece(const GpuMesh& m, const Mat4& world, const Mat4& vp, const
 
     Mat4 wvp = Mat4::mul(world, vp);
     for (const auto& b : m.batches) {
+        gApp.ctx->RSSetState(b.cullBack ? gApp.rastCullBack.Get() : gApp.rast.Get());
         FrameCB cb{};
         cb.worldViewProj = Mat4::transpose(wvp);
         cb.world = Mat4::transpose(world);
@@ -1763,6 +1764,7 @@ static void drawPiece(const GpuMesh& m, const Mat4& world, const Mat4& vp, const
         gApp.ctx->UpdateSubresource(gApp.cb.Get(), 0, nullptr, &cb, 0, 0);
         gApp.ctx->DrawIndexed(b.indexCount, b.startIndex, 0);
     }
+    gApp.ctx->RSSetState(gApp.rast.Get());
 }
 
 static void drawSkeletalMesh(
@@ -1805,6 +1807,7 @@ static void drawSkeletalMesh(
         gApp.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
         for (const auto& b : sub.batches) {
+            gApp.ctx->RSSetState(b.cullBack ? gApp.rastCullBack.Get() : gApp.rast.Get());
             FrameCB cb{};
             cb.worldViewProj = Mat4::transpose(wvp);
             cb.world = Mat4::transpose(world);
@@ -1826,6 +1829,7 @@ static void drawSkeletalMesh(
             gApp.ctx->DrawIndexed(b.indexCount, b.startIndex, 0);
         }
     }
+    gApp.ctx->RSSetState(gApp.rast.Get());
 }
 
 static float lerpAngle(float a, float b, float t) {
@@ -2371,7 +2375,8 @@ static void renderCutsceneFrame() {
 
         Mat4 wvp = Mat4::mul(world, vp);
         for (const auto& b : batches) {
-            gApp.ctx->RSSetState((cullBackOpaque && !b.alphaKey) ? gApp.rastCullBack.Get() : gApp.rast.Get());
+            bool useBackCull = (cullBackOpaque && !b.alphaKey) || b.cullBack;
+            gApp.ctx->RSSetState(useBackCull ? gApp.rastCullBack.Get() : gApp.rast.Get());
             FrameCB cb{};
             cb.worldViewProj = Mat4::transpose(wvp);
             cb.world = Mat4::transpose(world);
@@ -3670,32 +3675,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int showCmd) {
         gApp.followCamEnabled = false;
         gApp.engine.reset();
 
-        // 1. Close-up of Western Blue Bishop & Queen shields (front view)
+        // 1. Close-up of Western Bishop & Queen shields (back-face culling removes Z-fighting!)
         gApp.activeTheme = THEME_WESTERN;
         gApp.themes[THEME_WESTERN].activeScene = 0;
         gApp.yaw = 3.14159265f; gApp.pitch = 0.25f; gApp.distance = 250.0f;
         renderFrame();
-        saveBackbufferBmp(gApp.exeDir + "\\shot_wes_shields.bmp");
+        saveBackbufferBmp(gApp.exeDir + "\\shot_wes_shields3.bmp");
 
-        // 2. Close-up of Pirates Blue Queen hat feathers & King ship wheel
+        // 2. Verify Pirates pawnvpawn cutscene shadows are clean (no solid black squares!)
         gApp.activeTheme = THEME_PIRATES;
-        gApp.themes[THEME_PIRATES].activeScene = 0;
-        gApp.yaw = 3.14159265f; gApp.pitch = 0.25f; gApp.distance = 250.0f;
-        renderFrame();
-        saveBackbufferBmp(gApp.exeDir + "\\shot_pir_decals.bmp");
-
-        // 3. Verify western/queenvrook (inverted rev/) with Blue winning vs Red winning!
-        gApp.activeTheme = THEME_WESTERN;
-        if (startCaptureCutscene(THEME_WESTERN, "queenvrook", true)) {
-            gApp.cutscene.frameFloat = 150.0f;
+        if (startCaptureCutscene(THEME_PIRATES, "pawnvpawn", true)) {
+            gApp.cutscene.frameFloat = 80.0f;
             renderFrame();
-            saveBackbufferBmp(gApp.exeDir + "\\shot_w_qvr_blue.bmp");
-            stopCaptureCutscene();
-        }
-        if (startCaptureCutscene(THEME_WESTERN, "queenvrook", false)) {
-            gApp.cutscene.frameFloat = 150.0f;
-            renderFrame();
-            saveBackbufferBmp(gApp.exeDir + "\\shot_w_qvr_red.bmp");
+            saveBackbufferBmp(gApp.exeDir + "\\shot_cut_shadows3.bmp");
             stopCaptureCutscene();
         }
         return 0;
